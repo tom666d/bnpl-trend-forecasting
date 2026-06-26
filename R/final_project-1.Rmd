@@ -1,0 +1,479 @@
+---
+title: "Final Project (33 points)"
+subtitle: "Time Series Analysis and Forecasting with Your Own Dataset"
+author: "Yung Hsuan Hsieh"
+date: '`r format(Sys.Date(), "%B %d, %Y")`'
+output:
+  pdf_document:
+    latex_engine: xelatex
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  fig.width  = 8,
+  fig.height = 4,
+  out.width  = "100%",
+  fig.align  = "center",
+  tidy       = TRUE,
+  tidy.opts  = list(width.cutoff = 80)
+)
+```
+
+```{r}
+suppressPackageStartupMessages({
+  library(TSA)
+  library(ggplot2)
+  library(dplyr)
+  library(forecast)
+  library(tseries) #Only for the ADF test for testing stationarity
+})
+
+```
+
+# Time Series Data of Your Choice
+
+## Background
+
+This project will allow you to apply the learned time series analysis and forecasting skills to your favorite dataset. This dataset could be your own data (from your interested hobby groups, sports or video game records, previous jobs, past school works, etc) or some publicly available datasets. Any topics are welcome!
+
+Hint: If you have trouble finding a good dataset, sources of public time series data include `kaggle.com` where many of the class examples came from, and `Yahoo Finance` which provides rich information about historical prices of nearly every US stock. Nevertheless, data from sources other than `Kaggle` and `Yahoo Finance` are also encouraged. For example, if you are a sport fun or a video game fun, you may analyze a series of data downloaded from the corresponding website.
+
+So, please feel free to explore!
+
+## Importance
+
+Notice that, analyzing time series and making forecasts, as we will do in this project, are daily jobs for many data scientists, including those working in financial or retail (such as hedge funds or retail consulting firms). As you complete the assigned questions, please take a moment to reflect on why each question is posed, and what standard procedures are typically used to address it.
+
+Points will be given based on your adherence to the standard procedures we learned in class, rather than on the outcomes (e.g., forecasting accuracy).
+
+## General Requirements
+
+However, we do have some very general and mild requirements in order for the analysis to be valid.
+
+1.  Please make sure the time series contains at least $T=500$ time points. Your final score will be prorated if $T$ is less than 500 (`floor` to the nearest hundred: for example, 499 will be counted as 400, and hence you will receive $400/500=80\%$ of the full points).
+
+2.  Please make sure the data are REAL data, not simulated ones. Given there're plenty of available datasets online, there's no motivation to use simulated data. Only $50\%$ points will be given if we find out the data are simulated.
+
+3.  Also make sure the data are non-trivial (having sufficient data variation and possibly a trend). For example, it is trivial to analyze a series of 500 zeros, denoting something like "the number of spacecrafts I owned in the past 500 days". 0 points will be given if the data are regarded as trivial.
+
+4.  If two groups happen to use the same dataset (or one dataset being the subset of another), which rarely happens, we reserve the right to subject both submissions to additional scrutiny.
+
+5.  Please do not use any datasets (or their subsets) used in the lectures or previous homework assignments. Otherwise, 0 points will be given to this project.
+
+## Question 1 (1 point)
+
+Please briefly describe the background of your dataset as I did for the Boston Crime Data in Homework 1 Problem 3, and its source (link) if you are using public data.
+
+```{r}
+#Enter your description here
+
+# Google Trends is a public tool provided by Google that measures the relative 
+# search interest of a given keyword over time, ranging from 0 to 100. This 
+# dataset contains the weekly search interest for the keyword "buy now pay later" 
+# in the United States from January 2004 to June 2026, resulting in 1,174 
+# observations. I am interested in how public interest in BNPL has evolved over time.
+
+# Source: https://trends.google.com, retrieved via the gtrendsR package in R.
+```
+
+## Question 2 (2 points)
+
+Please plot your data and provide the sample size. (We will use the last 10 data points for testing, while the rest of the series for training.)
+
+```{r}
+#Please provide your code here
+library(gtrendsR)
+library(ggplot2)
+
+# Load data
+df <- read.csv("/Users/tomhsieh6/Desktop/MSBA Times Series Forecasting/bnpl_weekly.csv")
+
+# Handle "<1" values and convert to numeric
+df$hits <- as.numeric(ifelse(df$hits == "<1", "0", df$hits))
+df$date <- as.Date(df$date)
+
+# Sample size
+n <- nrow(df)
+n_test <- 10
+n_train <- n - n_test
+
+cat("Total observations:", n, "\n")
+cat("Training set:", n_train, "\n")
+cat("Testing set:", n_test, "\n")
+
+# Split
+train <- df[1:n_train, ]
+test  <- df[(n_train + 1):n, ]
+
+# Plot
+ggplot(df, aes(x = date, y = hits)) +
+  geom_line(color = "steelblue") +
+  geom_vline(xintercept = as.numeric(test$date[1]),
+             linetype = "dashed", color = "red") +
+  annotate("text", x = test$date[1], y = max(df$hits),
+         label = "Train | Test", hjust = 1.1, color = "red") +
+  labs(title = 'Weekly Google Search Interest: "Buy Now Pay Later" (US)',
+       x = "Date", y = "Search Interest (0-100)") +
+  theme_minimal()
+
+```
+
+## Question 3 (10 points)
+
+On the TRAINING set, please follow Lecture 6 and build an (S)ARIMA model for your time series data:
+
+1.  make transformations if necessary (1 point)
+2.  use the `ADF test` to check for stationarity (1)
+    -   If the series is stationary, you can skip the next step.
+    -   If the series is not stationary, you may need to difference the series or remove the trend to make it stationary
+3.  remove the trend if necessary, and use the `ADF test` again (1)
+4.  check the residuals for spurious regression (proof of random walk), if a trend is removed (1)
+5.  if a random walk is found, difference the series, and use the `ADF test` again until it becomes stationary (1)
+6.  Check the ACF, PACF, and EACF to determine the order of the ARMA model (3)
+7.  Use AIC or BIC to select a final model from your candidate models (1)
+8.  Report the orders of the final model (1)
+
+```{r}
+#Please provide your code here
+
+# Convert training set to ts object (weekly, S = 52)
+y <- ts(train$hits, frequency = 52)
+
+# Step 1: Log transformation 
+y_log <- log1p(y)
+
+# Step 2: ADF test on log series 
+adf.test(y_log)
+# Stationary
+
+# Since p = 0.01 < 0.05, the series is stationary after log transformation.
+# Steps trend removal and differencing are therefore skipped.
+
+# Step 3: ACF, PACF, EACF
+par(mfrow = c(1, 2))
+Acf(y_log,  lag.max = 104, main = "ACF")
+Pacf(y_log, lag.max = 104, main = "PACF")
+par(mfrow = c(1, 1))
+# ACF: Slow decay with periodic bumps → strong AR dependence, possible annual seasonality
+# PACF: Large spike at lag 1, smaller at lag 2, cuts off → suggests AR(2)
+eacf(y_log)
+# EACF: Clearest vertices at (1,1) and (2,2), suggesting ARMA(1,1) and ARMA(2,2).
+# ARMA(2,1) additionally included as a parsimonious alternative to ARMA(2,2):
+# retaining AR order p=2 from PACF while reducing MA order from 2 to 1.
+```
+
+```{r}
+#Please provide your code here
+# Candidate model selection:
+candidate_orders <- list(
+  list(c(1,0,0), c(0,0,0)),  # AR(1), no seasonal
+  list(c(1,0,0), c(1,0,0)),  # AR(1) + SAR(1)
+  list(c(1,0,0), c(0,0,1)),  # AR(1) + SMA(1)
+  list(c(2,0,1), c(0,0,0)),  # ARMA(2,1), no seasonal
+  list(c(1,0,1), c(1,0,1)),  # ARMA(1,1) + SARMA(1,1)
+  list(c(2,0,1), c(1,0,1)),  # ARMA(2,1) + SARMA(1,1)
+  list(c(2,0,2), c(1,0,1))   # ARMA(2,2) + SARMA(1,1)
+)
+
+results <- data.frame(order = character(), AIC = numeric(), BIC = numeric())
+
+for (m in candidate_orders) {
+  fit <- tryCatch(
+    Arima(y_log, order = m[[1]],
+          seasonal = list(order = m[[2]], period = 52)),
+    error = function(e) NULL
+  )
+  if (!is.null(fit)) {
+    ord <- m[[1]]; sord <- m[[2]]
+    results <- rbind(results, data.frame(
+      order = paste0("SARIMA(", ord[1], ",", ord[2], ",", ord[3], ")(",
+                     sord[1], ",", sord[2], ",", sord[3], ")[52]"),
+      AIC = round(AIC(fit), 2),
+      BIC = round(BIC(fit), 2)
+    ))
+  }
+}
+
+print(results[order(results$BIC), ])
+```
+
+```{r}
+# Based on BIC, the final model selected is SARIMA(2,0,1)(1,0,1)[52] 
+# on the log-transformed series (BIC = 1449.54).
+
+#Final Model: ARIMA(2,0,1)(1,0,1)[52]
+```
+
+## Question 4 (3 points)
+
+Fit your final model, write down the model (You may write down only the non-seasonal part, if you model contains seasonality).
+
+Hints:
+
+-   Check Homework 2 - Problem 3 - Question 1(b) and 1(c) for how to write a model and how to define significance.
+
+Answer:
+
+$$(Y_t - 2.5051) = 1.1299 \cdot (Y_{t-1} - 2.5051) - 0.1302 \cdot (Y_{t-2} - 2.5051) + e_t - 0.8969 \cdot e_{t-1}$$
+
+$$where \quad Y_t = \log(1 + \text{hits}_t) and \quad e_t \sim WN(0, 0.1924)$$
+
+```{r}
+#arima_fit
+final_model <- Arima(y_log, order = c(2,0,1),
+                     seasonal = list(order = c(1,0,1), period = 52))
+summary(final_model)
+```
+
+## Question 5 (6 points)
+
+Report the significance of the model coefficients. (2) Comment on the significance of the coefficients, and provide the interpretation and justifications of the model. (2) Given the business context of your data, do you think the model is reasonable? (1) What business decisions can be made based on the model? (1)
+
+**Significance of coefficients**
+
+A coefficient is significant if $|\hat{\theta}| > 2 \times \text{s.e.}$ All coefficients are evaluated below:
+
+| Coefficient | Estimate | s.e.   | Significant?       |
+|-------------|----------|--------|--------------------|
+| ar1         | 1.1299   | 0.0127 | Yes (89.0×)        |
+| ar2         | −0.1302  | 0.0127 | Yes (10.3×)        |
+| ma1         | −0.8969  | 0.0186 | Yes (48.2×)        |
+| sar1        | 0.9150   | NaN    | Cannot be assessed |
+| sma1        | −0.7656  | 0.0182 | Yes (42.1×)        |
+| mean        | 2.5051   | 4.8614 | No (0.52×)         |
+
+The standard error of sar1 cannot be computed due to near-collinearity between SAR(1) and SMA(1). It is retained based on BIC comparison. The mean is not statistically significant, suggesting high uncertainty in the long-run level estimate.
+
+**Interpretation and justification**
+
+ar1 = 1.1299 and ar2 = −0.1302 reflect strong weekly persistence — this week's search interest is heavily driven by last week's, with a mild corrective force from ar2. ma1 = −0.8969 indicates that random shocks (e.g., news events about BNPL) are almost fully absorbed within one week. The seasonal components sar1 = 0.9150 and sma1 = −0.7656 capture the annual cycle driven by year-end shopping seasons (Black Friday, Christmas). The long-run mean of 2.5051 on the log scale corresponds to $e^{2.5051} - 1 \approx 11.2$ on the original scale.
+
+**Is the model reasonable?**
+
+Yes. BNPL search interest exhibits strong momentum, periodic year-end spikes driven by holiday shopping, and occasional sharp corrections after regulatory news or market saturation. The SARIMA(2,0,1)(1,0,1)[52] structure captures all three features.
+
+**Business decisions**
+
+Marketing timing: Retailers and BNPL providers (e.g., Affirm, Klarna) can anticipate annual demand peaks and schedule promotional campaigns accordingly. Credit risk planning: Predicted surges in search interest signal upcoming loan volume increases, allowing BNPL firms to pre-allocate credit capacity and manage default risk.
+
+```{r}
+# No additional code required for this question
+```
+
+## Question 6 (2 points)
+
+Forecast on the testing set. Provide RMSE.
+
+Hint:
+
+-   Please check the code of Lecture 7, where similar things are done for the US Consumption data, CO2 data and Bitcoin data
+
+-   If you made transformations on your training data, please use the same transformation on your testing data as well
+
+```{r}
+#arima_fit
+fc <- forecast(final_model, h = n_test)
+test_log <- log1p(test$hits)
+
+
+rmse <- sqrt(mean((fc$mean - test_log)^2))
+cat("RMSE (log scale):", round(rmse, 4), "\n")
+
+
+fc_df <- data.frame(
+  date = test$date,
+  mean = as.numeric(fc$mean),
+  lo80 = fc$lower[,1],
+  hi80 = fc$upper[,1],
+  lo95 = fc$lower[,2],
+  hi95 = fc$upper[,2]
+)
+
+
+train_tail <- tail(train, 60)
+
+ggplot() +
+  geom_line(data = train_tail, aes(x = date, y = log1p(hits), color = "Actual (Train)")) +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo95, ymax = hi95, fill = "95% CI"), alpha = 0.2) +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo80, ymax = hi80, fill = "80% CI"), alpha = 0.3) +
+  geom_line(data = fc_df, aes(x = date, y = mean, color = "Forecast")) +
+  geom_line(data = data.frame(date = test$date, y = test_log),
+            aes(x = date, y = y, color = "Actual (Test)")) +
+  scale_color_manual(name = "Series",
+                     values = c("Actual (Train)" = "black",
+                                "Forecast"       = "blue",
+                                "Actual (Test)"  = "red")) +
+  scale_fill_manual(name = "Interval",
+                    values = c("80% CI" = "steelblue",
+                               "95% CI" = "steelblue")) +
+  labs(title = "Forecast vs Actual (Log Scale, Zoomed)",
+       x = "Date", y = "log(hits + 1)") +
+  theme_minimal()
+```
+
+## Question 7 (3 points)
+
+1.  Plot the fitted values (1)
+
+2.  Provide $80\%$ and $95\%$ prediction intervals, superimposed on the raw data. (1)
+
+3.  Explain whether your selected model fit the data well (1)
+
+```{r}
+checkresiduals(final_model)
+
+df_fitted <- data.frame(
+  date   = train$date,
+  actual = train$hits,
+  fitted = expm1(as.numeric(fitted(final_model)))
+)
+
+df_test <- data.frame(
+  date   = test$date,
+  actual = test$hits
+)
+
+fc_df <- data.frame(
+  date  = test$date,
+  mean  = expm1(as.numeric(fc$mean)),
+  lo80  = expm1(as.numeric(fc$lower[,1])),
+  hi80  = expm1(as.numeric(fc$upper[,1])),
+  lo95  = expm1(as.numeric(fc$lower[,2])),
+  hi95  = expm1(as.numeric(fc$upper[,2]))
+)
+
+ggplot() +
+  geom_line(data = df_fitted, aes(x = date, y = actual), color = "black") +
+  geom_line(data = df_fitted, aes(x = date, y = fitted), color = "blue") +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo95, ymax = hi95), fill = "red", alpha = 0.2) +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo80, ymax = hi80), fill = "red", alpha = 0.3) +
+  geom_line(data = fc_df, aes(x = date, y = mean), color = "blue", linewidth = 1) +
+  geom_line(data = df_test, aes(x = date, y = actual), color = "black", linewidth = 1) +
+  labs(title = "Full Series", x = "Date", y = "Search Interest (0-100)") +
+  theme_minimal()
+
+
+```
+
+The fitted values (blue) closely track the actual series (black) throughout the training period, capturing both the long-term upward trend and the recurring annual seasonal spikes. The actual test values fall within the 95% prediction interval, confirming adequate out-of-sample coverage. On the original scale, the CI appears wide due to exponential back-transformation amplifying uncertainty.
+However, formal diagnostics reveal concerns. The Ljung-Box test (Q* = 356.45, df = 99, p < 2.2e-16) strongly rejects white noise residuals, indicating residual dependence that the model does not fully capture. The residual plot also shows heteroscedastic behavior in the early period (pre-2008), and the residual histogram is leptokurtic, suggesting the Gaussian assumption and the associated prediction intervals are not fully reliable.
+Overall, the model provides reasonable in-sample tracking and adequate out-of-sample coverage, but formal diagnostics suggest it is not fully specified.
+
+```{r}
+# Zoomed plot (last 60 weeks)
+ggplot() +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo95, ymax = hi95, fill = "95% CI"), alpha = 0.2) +
+  geom_ribbon(data = fc_df, aes(x = date, ymin = lo80, ymax = hi80, fill = "80% CI"), alpha = 0.3) +
+  geom_line(data = tail(df_fitted, 60), aes(x = date, y = actual, color = "Actual")) +
+  geom_line(data = tail(df_fitted, 60), aes(x = date, y = fitted, color = "Fitted")) +
+  geom_line(data = fc_df, aes(x = date, y = mean, color = "Forecast"), linewidth = 1) +
+  geom_line(data = df_test, aes(x = date, y = actual, color = "Actual"), linewidth = 1) +
+  scale_color_manual(name = "Series",
+                     values = c("Actual"   = "black",
+                                "Fitted"   = "blue",
+                                "Forecast" = "blue")) +
+  scale_fill_manual(name = "Interval",
+                    values = c("80% CI" = "red",
+                               "95% CI" = "red")) +
+  labs(title = "Zoomed (Last 60 Weeks)", x = "Date", y = "Search Interest (0-100)") +
+  theme_minimal()
+
+```
+
+## Question 8 (6 points)
+
+Please do the same forecasting task in Question 6, with either XGBoost, DeepAR, LSTM (or other deep learning based forecasting models). (2)
+
+Report the RMSE of the selected method. (1)
+
+For the selected method, plot the fitted value, superimposed on the raw data (prediction intervals are not required). (1)
+
+Comments on the performance of your model compared with ARIMA, in terms of accuracy, computational speed, and interpretability for the given business context. Which one is better for your data? (2)
+
+Hint:
+
+1.  Check the last couple of slides in Lecture 7 in order to determine the input for these models
+
+2.  Please feel free to use Python or other software to run your model if your code (e.g., from previous classes) was ready. But please paste all code as comments in the area below for reproducibility reason.
+
+3.  For deep learning models, it's OK if you only have time to try a couple of layers with a few neurons.
+
+4.  Some of my experiences are: ARIMA has the advantages of being fast, and being able to provide prediction intervals as a statistical model. But your model may provide better forecasting accuracy.
+
+```{r, out.width="100%", fig.align="center"}
+# --- Python code (pasted as comments for reproducibility) ---
+#
+# import numpy as np
+# import pandas as pd
+# import matplotlib.pyplot as plt
+# import tensorflow as tf
+# from tensorflow.keras.models import Sequential
+# from tensorflow.keras.layers import LSTM, Dense
+# from sklearn.metrics import mean_squared_error
+#
+# df = pd.read_csv('bnpl_weekly.csv', parse_dates=['date'])
+# data = np.log1p(df['hits'].values)
+#
+# def create_time_series_dataset(data, look_back):
+#     X, y = [], []
+#     for i in range(len(data) - look_back):
+#         X.append(data[i:i+look_back])
+#         y.append(data[i+look_back])
+#     return np.array(X), np.array(y)
+#
+# look_back = 52
+# X, y = create_time_series_dataset(data, look_back)
+# split_index = len(X) - 10
+# X_train, X_test = X[:split_index], X[split_index:]
+# y_train, y_test = y[:split_index], y[split_index:]
+# X_train_lstm = X_train.reshape(-1, look_back, 1)
+# X_test_lstm  = X_test.reshape(-1, look_back, 1)
+#
+# tf.random.set_seed(66)
+# model = Sequential([
+#     tf.keras.layers.Input(shape=(look_back, 1)),
+#     LSTM(64, activation='relu'),
+#     Dense(32, activation='relu'),
+#     Dense(1)
+# ])
+# model.compile(optimizer='adam', loss='mse')
+# model.fit(X_train_lstm, y_train,
+#            epochs=50, batch_size=32, validation_split=0.1)
+#
+# input_seq = data[split_index : split_index + look_back].copy()
+# y_pred_test = []
+# for i in range(10):
+#     x_input = input_seq[-look_back:].reshape(1, look_back, 1)
+#     pred = model.predict(x_input).flatten()[0]
+#     y_pred_test.append(pred)
+#     input_seq = np.append(input_seq, pred)
+# y_pred_test = np.array(y_pred_test)
+# rmse_log = np.sqrt(mean_squared_error(y_test, y_pred_test))
+# print(f"LSTM RMSE (log scale): {rmse_log:.4f}")
+
+knitr::include_graphics("output5.png")
+knitr::include_graphics("output6.png")
+```
+
+**Results**
+
+| Model          | RMSE (log scale) |
+|----------------|------------------|
+| LSTM (rolling) | 1.6124           |
+| SARIMA         | 0.1023           |
+
+**Comparison: LSTM vs SARIMA**
+
+*Accuracy:* Under a fair rolling prediction scheme — where each forecast step uses only predicted values rather than true test observations — LSTM RMSE is 1.6124, approximately 15.8× worse than SARIMA (0.1023). The large gap reflects error accumulation inherent to recursive multi-step forecasting: each predicted value is fed as input to the next step, causing errors to compound over the 10-step horizon.
+
+*Speed:* SARIMA fits in under 1 second; LSTM requires approximately 1–2 minutes for 50 epochs on CPU. For a univariate series of \~1,170 observations, SARIMA is substantially faster.
+
+*Interpretability:* SARIMA coefficients (ar1 = 1.1299, ma1 = −0.8969, seasonal terms) are directly interpretable for business decisions. LSTM is a black box with \~10,000 parameters and provides no prediction intervals without additional techniques such as Monte Carlo dropout.
+
+*Conclusion:* SARIMA is the superior choice for this dataset across all three dimensions — accuracy, speed, and interpretability. The BNPL search interest series is dominated by strong AR dependence and annual seasonality, structures that SARIMA captures parametrically and efficiently, leaving little nonlinear pattern for LSTM to exploit.
+
+```{r}
+
+
+```
